@@ -7,76 +7,167 @@
 <title>HE-Records Scanner</title>
 
 <style>
+* {
+  box-sizing: border-box;
+}
+
 body {
   background: #101827;
   color: white;
   font-family: Arial, sans-serif;
   padding: 20px;
+  margin: 0;
+}
+
+main {
+  max-width: 450px;
+  margin: auto;
+}
+
+h1 {
+  color: #65d6b0;
   text-align: center;
 }
 
-h1 { color: #65d6b0; }
+.subtitle {
+  text-align: center;
+  color: #aebaca;
+}
 
 video {
   width: 100%;
-  max-width: 450px;
   border-radius: 15px;
-  margin-top: 20px;
+  margin-top: 15px;
   background: #222;
+}
+
+label {
+  display: block;
+  margin-top: 18px;
+  margin-bottom: 7px;
+  font-weight: bold;
+}
+
+input, select, button {
+  width: 100%;
+  padding: 15px;
+  border-radius: 10px;
+  font-size: 18px;
+}
+
+input, select {
+  background: #243147;
+  color: white;
+  border: 1px solid #526078;
 }
 
 button {
   background: #34bd87;
+  color: #08271c;
   border: none;
-  padding: 16px;
-  border-radius: 10px;
-  font-size: 18px;
   font-weight: bold;
   margin-top: 20px;
-  width: 100%;
-  max-width: 450px;
+  cursor: pointer;
 }
 
-#barcode {
-  font-size: 24px;
+button:disabled {
+  opacity: 0.5;
+}
+
+#status {
+  text-align: center;
+  color: #aebaca;
+  margin-top: 15px;
+}
+
+.success {
   color: #65d6b0;
-  overflow-wrap: anywhere;
 }
-
-#status { color: #ccc; }
 </style>
 </head>
 
 <body>
 
-<h1>📀 HE-Records Scanner</h1>
-<p>Barcode-Erkennung 2.0</p>
+<main>
 
-<button onclick="startScanner()">
-📷 Kamera starten
+<h1>📀 HE-Records Scanner</h1>
+<p class="subtitle">NID / V-NID Inventarisierung</p>
+
+<button type="button" onclick="startScanner()">
+  📷 Barcode scannen
 </button>
 
 <video id="camera" autoplay playsinline muted></video>
 
-<h3>Erkannter Barcode:</h3>
-<p id="barcode">Noch kein Scan</p>
-<p id="status"></p>
+<label>Barcode</label>
+<input
+  id="barcode"
+  type="text"
+  inputmode="numeric"
+  placeholder="Barcode scannen oder eingeben"
+>
+
+<label>Medium</label>
+<select id="medium">
+  <option value="CD">💿 CD</option>
+  <option value="LP">📀 LP</option>
+  <option value="Kassette">📼 Kassette</option>
+</select>
+
+<label>Kategorie</label>
+<select id="category">
+  <option value="NID">NID</option>
+  <option value="V-NID">V-NID</option>
+</select>
+
+<label>Menge</label>
+<input
+  id="quantity"
+  type="number"
+  min="1"
+  step="1"
+  value="1"
+>
+
+<button type="button" onclick="prepareRecord()">
+  ✅ Datensatz prüfen
+</button>
+
+<p id="status">Bereit zum Scannen</p>
+
+</main>
 
 <script>
+
 let stream = null;
 let scanning = false;
 
+function stopScanner() {
+  scanning = false;
+
+  if (stream) {
+    stream.getTracks().forEach(track => track.stop());
+    stream = null;
+  }
+
+  document.getElementById("camera").srcObject = null;
+}
+
 async function startScanner() {
+
   const status = document.getElementById("status");
   const video = document.getElementById("camera");
 
+  stopScanner();
+
   if (!("BarcodeDetector" in window)) {
     status.textContent =
-      "BarcodeDetector wird nicht unterstützt.";
+      "Barcode-Erkennung wird nicht unterstützt.";
     return;
   }
 
   try {
+
     const supported =
       await BarcodeDetector.getSupportedFormats();
 
@@ -90,12 +181,6 @@ async function startScanner() {
 
     const detector = new BarcodeDetector({ formats });
 
-    if (stream) {
-      stream.getTracks().forEach(track => track.stop());
-    }
-
-    scanning = false;
-
     stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: "environment" },
       audio: false
@@ -105,26 +190,29 @@ async function startScanner() {
     await video.play();
 
     scanning = true;
-    status.textContent = "Kamera läuft. Barcode zeigen.";
+    status.textContent = "Kamera läuft ...";
 
     async function scan() {
+
       if (!scanning) return;
 
       try {
+
         const codes = await detector.detect(video);
 
         if (codes.length > 0) {
-          document.getElementById("barcode")
-            .textContent = codes[0].rawValue;
+
+          document.getElementById("barcode").value =
+            codes[0].rawValue;
+
+          stopScanner();
 
           status.textContent = "Barcode erkannt! ✅";
+          status.className = "success";
 
-          scanning = false;
-          stream.getTracks().forEach(track => track.stop());
-          stream = null;
-          video.srcObject = null;
           return;
         }
+
       } catch (err) {
         status.textContent = err.message;
       }
@@ -135,17 +223,61 @@ async function startScanner() {
     scan();
 
   } catch (err) {
+
+    stopScanner();
+
     status.textContent =
       "Kamerafehler: " + err.name + " - " + err.message;
   }
 }
 
-window.addEventListener("pagehide", () => {
-  scanning = false;
-  if (stream) {
-    stream.getTracks().forEach(track => track.stop());
+function prepareRecord() {
+
+  const barcode =
+    document.getElementById("barcode").value.trim();
+
+  const medium =
+    document.getElementById("medium").value;
+
+  const category =
+    document.getElementById("category").value;
+
+  const quantity =
+    Number(document.getElementById("quantity").value);
+
+  const status = document.getElementById("status");
+
+  if (!/^[0-9]{8,14}$/.test(barcode)) {
+    status.textContent = "Bitte gültigen Barcode eingeben.";
+    return;
   }
-});
+
+  if (!Number.isInteger(quantity) || quantity < 1) {
+    status.textContent = "Bitte gültige Menge eingeben.";
+    return;
+  }
+
+  const record = {
+    barcode: barcode,
+    medium: medium,
+    category: category,
+    quantity: quantity
+  };
+
+  console.log("Datensatz:", record);
+
+  status.textContent =
+    "✅ Datensatz bereit: " +
+    barcode + " | " +
+    medium + " | " +
+    category + " | Menge " +
+    quantity;
+
+  status.className = "success";
+}
+
+window.addEventListener("pagehide", stopScanner);
+
 </script>
 
 </body>

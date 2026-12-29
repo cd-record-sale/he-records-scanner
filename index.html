@@ -4,7 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 
-<title>HE-Records Scanner</title>
+<title>HE-Records Scanner 4.0</title>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.9/html5-qrcode.min.js"></script>
 
 <style>
 * {
@@ -12,11 +14,11 @@
 }
 
 body {
+  margin: 0;
+  padding: 20px;
   background: #101827;
   color: white;
   font-family: Arial, sans-serif;
-  padding: 20px;
-  margin: 0;
 }
 
 main {
@@ -34,11 +36,17 @@ h1 {
   color: #aebaca;
 }
 
-video {
+#reader {
   width: 100%;
-  border-radius: 15px;
   margin-top: 15px;
-  background: #222;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #1b283b;
+}
+
+#reader video {
+  width: 100%;
+  border-radius: 12px;
 }
 
 label {
@@ -81,8 +89,8 @@ button:disabled {
 
 #status {
   text-align: center;
+  margin-top: 18px;
   color: #aebaca;
-  margin-top: 15px;
   overflow-wrap: anywhere;
 }
 
@@ -93,45 +101,6 @@ button:disabled {
 .error {
   color: #ff8585 !important;
 }
-.cameraContainer {
-  position: relative;
-  width: 100%;
-  margin-top: 15px;
-}
-
-.cameraContainer video {
-  display: block;
-  width: 100%;
-  margin-top: 0;
-}
-
-.scanFrame {
-  position: absolute;
-  left: 10%;
-  top: 30%;
-  width: 80%;
-  height: 40%;
-
-  border: 3px solid #65d6b0;
-  border-radius: 12px;
-
-  pointer-events: none;
-  box-shadow: 0 0 12px rgba(101,214,176,0.5);
-}
-
-.crosshair {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-
-  width: 24px;
-  height: 24px;
-
-  transform: translate(-50%, -50%);
-
-  border-left: 2px solid #65d6b0;
-  border-top: 2px solid #65d6b0;
-}
 </style>
 </head>
 
@@ -140,42 +109,19 @@ button:disabled {
 <main>
 
 <h1>📀 HE-Records Scanner</h1>
+<p class="subtitle">Version 4.0 · ZXing</p>
 
-<p class="subtitle">
-  NID / V-NID Inventarisierung
-</p>
-
-<button
-  id="startButton"
-  type="button"
-  onclick="startScanner()">
+<button id="startButton" type="button">
   📷 Barcode scannen
 </button>
 
-<button
-  type="button"
-  class="cancelButton"
-  onclick="cancelScanner()">
+<button id="cancelButton" class="cancelButton" type="button">
   ⏹️ Scan abbrechen
 </button>
 
-<div class="cameraContainer">
+<div id="reader"></div>
 
-  <video
-    id="camera"
-    autoplay
-    playsinline
-    muted>
-  </video>
-
-  <div class="scanFrame">
-    <div class="crosshair"></div>
-  </div>
-
-</div>
-
-<label>Barcode</label>
-
+<label for="barcode">Barcode</label>
 <input
   id="barcode"
   type="text"
@@ -183,23 +129,20 @@ button:disabled {
   placeholder="Barcode scannen oder eingeben"
 >
 
-<label>Medium</label>
-
+<label for="medium">Medium</label>
 <select id="medium">
   <option value="CD">💿 CD</option>
   <option value="LP">📀 LP</option>
   <option value="Kassette">📼 Kassette</option>
 </select>
 
-<label>Kategorie</label>
-
+<label for="category">Kategorie</label>
 <select id="category">
   <option value="NID">NID</option>
   <option value="V-NID">V-NID</option>
 </select>
 
-<label>Menge</label>
-
+<label for="quantity">Menge</label>
 <input
   id="quantity"
   type="number"
@@ -208,261 +151,205 @@ button:disabled {
   value="1"
 >
 
-<button
-  type="button"
-  onclick="prepareRecord()">
+<button id="checkButton" type="button">
   ✅ Datensatz prüfen
 </button>
 
-<p id="status" role="status">
+<p id="status" role="status" aria-live="polite">
   Bereit zum Scannen
 </p>
 
 </main>
 
 <script>
-
-let stream = null;
+let scanner = null;
 let scanning = false;
-let scanSession = 0;
+let starting = false;
+let session = 0;
+
+let lastCandidate = "";
+let candidateCount = 0;
+
+const startButton = document.getElementById("startButton");
+const cancelButton = document.getElementById("cancelButton");
+const checkButton = document.getElementById("checkButton");
 
 function setStatus(message, className = "") {
   const status = document.getElementById("status");
-
   status.textContent = message;
   status.className = className;
 }
 
+function updateButtons() {
+  startButton.disabled = scanning || starting;
+  cancelButton.disabled = !scanning && !starting;
+}
 
-// Kamera und Scanvorgang stoppen
+async function stopScanner() {
+  session++;
 
-function stopScanner() {
+  const current = scanner;
+  scanner = null;
 
   scanning = false;
+  starting = false;
 
-  // Laufende Scan-Schleifen ungültig machen
-  scanSession++;
+  lastCandidate = "";
+  candidateCount = 0;
 
-  if (stream) {
-    stream.getTracks().forEach(track => track.stop());
-    stream = null;
+  updateButtons();
+
+  if (current) {
+    try {
+      if (current.getState() === Html5QrcodeScannerState.SCANNING ||
+          current.getState() === Html5QrcodeScannerState.PAUSED) {
+        await current.stop();
+      }
+    } catch (error) {
+      console.warn("Kamera stoppen:", error);
+    }
+
+    try {
+      current.clear();
+    } catch (error) {
+      console.warn("Scanner bereinigen:", error);
+    }
   }
-
-  const video = document.getElementById("camera");
-
-  video.pause();
-  video.srcObject = null;
-
 }
 
-
-// Abbrechen-Button
-
-function cancelScanner() {
-
-  stopScanner();
-
+async function cancelScanner() {
+  setStatus("Scan wird beendet ...");
+  await stopScanner();
   setStatus("Scan abgebrochen.");
-
 }
-
-
-// Kamera starten
 
 async function startScanner() {
+  if (scanning || starting) return;
 
-  stopScanner();
-
-  const session = scanSession;
-  const video = document.getElementById("camera");
-
-  if (!("BarcodeDetector" in window)) {
-    setStatus(
-      "Barcode-Erkennung wird nicht unterstützt.",
-      "error"
-    );
+  if (typeof Html5Qrcode === "undefined") {
+    setStatus("Scanner-Bibliothek konnte nicht geladen werden.", "error");
     return;
   }
 
+  starting = true;
+  updateButtons();
+
+  const mySession = ++session;
+
+  lastCandidate = "";
+  candidateCount = 0;
+
+  setStatus("Kamera wird gestartet ...");
+
+  const formats = [
+    Html5QrcodeSupportedFormats.EAN_13,
+    Html5QrcodeSupportedFormats.EAN_8,
+    Html5QrcodeSupportedFormats.UPC_A,
+    Html5QrcodeSupportedFormats.UPC_E
+  ];
+
+  const current = new Html5Qrcode("reader", {
+    formatsToSupport: formats,
+    useBarCodeDetectorIfSupported: false,
+    verbose: false
+  });
+
+  scanner = current;
+
   try {
-
-    const supported =
-      await BarcodeDetector.getSupportedFormats();
-
-    if (session !== scanSession) return;
-
-    const formats = [
-      "ean_13",
-      "ean_8",
-      "upc_a",
-      "upc_e"
-    ].filter(format => supported.includes(format));
-
-    if (!formats.length) {
-      throw new Error("EAN/UPC nicht unterstützt.");
-    }
-
-    const detector = new BarcodeDetector({ formats });
-
-    const newStream =
-      await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: "environment",
-          width: { ideal: 1280 }
+    await current.start(
+      { facingMode: "environment" },
+      {
+        fps: 10,
+        qrbox: function(width, height) {
+          return {
+            width: Math.max(1, Math.floor(width * 0.85)),
+            height: Math.max(1, Math.floor(height * 0.35))
+          };
         },
-        audio: false
-      });
+        disableFlip: true
+      },
+      async function(decodedText) {
+        if (mySession !== session || !scanning) return;
 
-    // Wurde inzwischen abgebrochen?
-    if (session !== scanSession) {
-      newStream.getTracks().forEach(track => track.stop());
+        const code = String(decodedText).trim();
+
+        if (!/^\d{8,13}$/.test(code)) return;
+
+        // Gleiche Nummer zweimal erkennen lassen
+        if (code === lastCandidate) {
+          candidateCount++;
+        } else {
+          lastCandidate = code;
+          candidateCount = 1;
+        }
+
+        if (candidateCount < 2) {
+          setStatus("Barcode erkannt. Bitte kurz ruhig halten ...");
+          return;
+        }
+
+        scanning = false;
+
+        document.getElementById("barcode").value = code;
+
+        setStatus(
+          "Barcode erkannt: " + code + " ✅ Bitte kontrollieren.",
+          "success"
+        );
+
+        await stopScanner();
+      },
+      function() {
+        // Einzelne erfolglose Lesungen ignorieren
+      }
+    );
+
+    if (mySession !== session) {
+      try {
+        await current.stop();
+        current.clear();
+      } catch (error) {
+        console.warn(error);
+      }
       return;
     }
 
-    stream = newStream;
-    video.srcObject = stream;
-
-    await video.play();
-
-    if (session !== scanSession) return;
-
+    starting = false;
     scanning = true;
+    updateButtons();
 
-    setStatus("Kamera läuft. Barcode zeigen.");
+    setStatus("Kamera läuft. Barcode in den Rahmen halten.");
 
-    async function scan() {
+  } catch (error) {
+    if (mySession !== session) return;
 
-      if (!scanning || session !== scanSession) {
-        return;
-      }
-
-      try {
-
-       // Nur den mittleren Bereich der Kamera untersuchen
-
-const canvas = document.createElement("canvas");
-const ctx = canvas.getContext("2d");
-
-const width = video.videoWidth;
-const height = video.videoHeight;
-
-if (!width || !height) {
-  throw new Error("Kamerabild noch nicht bereit");
-}
-
-const scanWidth = Math.floor(width * 0.8);
-const scanHeight = Math.floor(height * 0.4);
-
-const startX = Math.floor((width - scanWidth) / 2);
-const startY = Math.floor((height - scanHeight) / 2);
-
-canvas.width = scanWidth;
-canvas.height = scanHeight;
-
-ctx.drawImage(
-  video,
-  startX,
-  startY,
-  scanWidth,
-  scanHeight,
-  0,
-  0,
-  scanWidth,
-  scanHeight
-);
-
-const codes = await detector.detect(canvas);
-
-        if (!scanning || session !== scanSession) {
-          return;
-        }
-
-        if (codes.length > 0) {
-
-          const barcode = codes[0].rawValue;
-
-          document.getElementById("barcode").value =
-            barcode;
-
-          stopScanner();
-
-          setStatus(
-            "Barcode erkannt: " + barcode + " ✅",
-            "success"
-          );
-
-          return;
-        }
-
-      } catch (err) {
-
-        if (scanning && session === scanSession) {
-          setStatus(
-            "Scanfehler: " + err.message,
-            "error"
-          );
-        }
-
-      }
-
-      if (scanning && session === scanSession) {
-        setTimeout(scan, 250);
-      }
-
-    }
-
-    scan();
-
-  } catch (err) {
-
-    if (session !== scanSession) return;
-
-    stopScanner();
+    await stopScanner();
 
     setStatus(
-      "Kamerafehler: " +
-      err.name + " - " + err.message,
+      "Kamerafehler: " + String(error),
       "error"
     );
-
   }
-
 }
-
-
-// Datensatz prüfen
 
 function prepareRecord() {
+  const barcode = document.getElementById("barcode").value.trim();
+  const medium = document.getElementById("medium").value;
+  const category = document.getElementById("category").value;
 
-  const barcode =
-    document.getElementById("barcode").value.trim();
+  const quantityInput = document.getElementById("quantity").value;
+  const quantity = Number(quantityInput);
 
-  const medium =
-    document.getElementById("medium").value;
-
-  const category =
-    document.getElementById("category").value;
-
-  const quantity =
-    Number(document.getElementById("quantity").value);
-
-  if (!/^[0-9]{8,14}$/.test(barcode)) {
-
-    setStatus(
-      "Bitte einen gültigen Barcode eingeben.",
-      "error"
-    );
-
+  if (!/^\d{8,13}$/.test(barcode)) {
+    setStatus("Bitte Barcode kontrollieren.", "error");
     return;
   }
 
-  if (!Number.isInteger(quantity) || quantity < 1) {
-
-    setStatus(
-      "Bitte eine gültige Menge eingeben.",
-      "error"
-    );
-
+  if (!quantityInput.trim() ||
+      !Number.isInteger(quantity) ||
+      quantity < 1) {
+    setStatus("Bitte gültige Menge eingeben.", "error");
     return;
   }
 
@@ -483,14 +370,17 @@ function prepareRecord() {
     quantity,
     "success"
   );
-
 }
 
+startButton.addEventListener("click", startScanner);
+cancelButton.addEventListener("click", cancelScanner);
+checkButton.addEventListener("click", prepareRecord);
 
-// Kamera beim Verlassen der Seite ausschalten
+window.addEventListener("pagehide", function() {
+  stopScanner();
+});
 
-window.addEventListener("pagehide", stopScanner);
-
+updateButtons();
 </script>
 
 </body>

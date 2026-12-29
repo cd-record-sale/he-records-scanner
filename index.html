@@ -93,6 +93,45 @@ button:disabled {
 .error {
   color: #ff8585 !important;
 }
+.cameraContainer {
+  position: relative;
+  width: 100%;
+  margin-top: 15px;
+}
+
+.cameraContainer video {
+  display: block;
+  width: 100%;
+  margin-top: 0;
+}
+
+.scanFrame {
+  position: absolute;
+  left: 10%;
+  top: 30%;
+  width: 80%;
+  height: 40%;
+
+  border: 3px solid #65d6b0;
+  border-radius: 12px;
+
+  pointer-events: none;
+  box-shadow: 0 0 12px rgba(101,214,176,0.5);
+}
+
+.crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+
+  width: 24px;
+  height: 24px;
+
+  transform: translate(-50%, -50%);
+
+  border-left: 2px solid #65d6b0;
+  border-top: 2px solid #65d6b0;
+}
 </style>
 </head>
 
@@ -120,12 +159,20 @@ button:disabled {
   ⏹️ Scan abbrechen
 </button>
 
-<video
-  id="camera"
-  autoplay
-  playsinline
-  muted>
-</video>
+<div class="cameraContainer">
+
+  <video
+    id="camera"
+    autoplay
+    playsinline
+    muted>
+  </video>
+
+  <div class="scanFrame">
+    <div class="crosshair"></div>
+  </div>
+
+</div>
 
 <label>Barcode</label>
 
@@ -291,7 +338,40 @@ async function startScanner() {
 
       try {
 
-        const codes = await detector.detect(video);
+       // Nur den mittleren Bereich der Kamera untersuchen
+
+const canvas = document.createElement("canvas");
+const ctx = canvas.getContext("2d");
+
+const width = video.videoWidth;
+const height = video.videoHeight;
+
+if (!width || !height) {
+  throw new Error("Kamerabild noch nicht bereit");
+}
+
+const scanWidth = Math.floor(width * 0.8);
+const scanHeight = Math.floor(height * 0.4);
+
+const startX = Math.floor((width - scanWidth) / 2);
+const startY = Math.floor((height - scanHeight) / 2);
+
+canvas.width = scanWidth;
+canvas.height = scanHeight;
+
+ctx.drawImage(
+  video,
+  startX,
+  startY,
+  scanWidth,
+  scanHeight,
+  0,
+  0,
+  scanWidth,
+  scanHeight
+);
+
+const codes = await detector.detect(canvas);
 
         if (!scanning || session !== scanSession) {
           return;

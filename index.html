@@ -70,3 +70,348 @@ button {
   cursor: pointer;
 }
 
+button:disabled {
+  opacity: 0.5;
+}
+
+.cancelButton {
+  background: #d9534f;
+  color: white;
+}
+
+#status {
+  text-align: center;
+  color: #aebaca;
+  margin-top: 15px;
+  overflow-wrap: anywhere;
+}
+
+.success {
+  color: #65d6b0 !important;
+}
+
+.error {
+  color: #ff8585 !important;
+}
+</style>
+</head>
+
+<body>
+
+<main>
+
+<h1>📀 HE-Records Scanner</h1>
+
+<p class="subtitle">
+  NID / V-NID Inventarisierung
+</p>
+
+<button
+  id="startButton"
+  type="button"
+  onclick="startScanner()">
+  📷 Barcode scannen
+</button>
+
+<button
+  type="button"
+  class="cancelButton"
+  onclick="cancelScanner()">
+  ⏹️ Scan abbrechen
+</button>
+
+<video
+  id="camera"
+  autoplay
+  playsinline
+  muted>
+</video>
+
+<label>Barcode</label>
+
+<input
+  id="barcode"
+  type="text"
+  inputmode="numeric"
+  placeholder="Barcode scannen oder eingeben"
+>
+
+<label>Medium</label>
+
+<select id="medium">
+  <option value="CD">💿 CD</option>
+  <option value="LP">📀 LP</option>
+  <option value="Kassette">📼 Kassette</option>
+</select>
+
+<label>Kategorie</label>
+
+<select id="category">
+  <option value="NID">NID</option>
+  <option value="V-NID">V-NID</option>
+</select>
+
+<label>Menge</label>
+
+<input
+  id="quantity"
+  type="number"
+  min="1"
+  step="1"
+  value="1"
+>
+
+<button
+  type="button"
+  onclick="prepareRecord()">
+  ✅ Datensatz prüfen
+</button>
+
+<p id="status" role="status">
+  Bereit zum Scannen
+</p>
+
+</main>
+
+<script>
+
+let stream = null;
+let scanning = false;
+let scanSession = 0;
+
+function setStatus(message, className = "") {
+  const status = document.getElementById("status");
+
+  status.textContent = message;
+  status.className = className;
+}
+
+
+// Kamera und Scanvorgang stoppen
+
+function stopScanner() {
+
+  scanning = false;
+
+  // Laufende Scan-Schleifen ungültig machen
+  scanSession++;
+
+  if (stream) {
+    stream.getTracks().forEach(track => track.stop());
+    stream = null;
+  }
+
+  const video = document.getElementById("camera");
+
+  video.pause();
+  video.srcObject = null;
+
+}
+
+
+// Abbrechen-Button
+
+function cancelScanner() {
+
+  stopScanner();
+
+  setStatus("Scan abgebrochen.");
+
+}
+
+
+// Kamera starten
+
+async function startScanner() {
+
+  stopScanner();
+
+  const session = scanSession;
+  const video = document.getElementById("camera");
+
+  if (!("BarcodeDetector" in window)) {
+    setStatus(
+      "Barcode-Erkennung wird nicht unterstützt.",
+      "error"
+    );
+    return;
+  }
+
+  try {
+
+    const supported =
+      await BarcodeDetector.getSupportedFormats();
+
+    if (session !== scanSession) return;
+
+    const formats = [
+      "ean_13",
+      "ean_8",
+      "upc_a",
+      "upc_e"
+    ].filter(format => supported.includes(format));
+
+    if (!formats.length) {
+      throw new Error("EAN/UPC nicht unterstützt.");
+    }
+
+    const detector = new BarcodeDetector({ formats });
+
+    const newStream =
+      await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: "environment",
+          width: { ideal: 1280 }
+        },
+        audio: false
+      });
+
+    // Wurde inzwischen abgebrochen?
+    if (session !== scanSession) {
+      newStream.getTracks().forEach(track => track.stop());
+      return;
+    }
+
+    stream = newStream;
+    video.srcObject = stream;
+
+    await video.play();
+
+    if (session !== scanSession) return;
+
+    scanning = true;
+
+    setStatus("Kamera läuft. Barcode zeigen.");
+
+    async function scan() {
+
+      if (!scanning || session !== scanSession) {
+        return;
+      }
+
+      try {
+
+        const codes = await detector.detect(video);
+
+        if (!scanning || session !== scanSession) {
+          return;
+        }
+
+        if (codes.length > 0) {
+
+          const barcode = codes[0].rawValue;
+
+          document.getElementById("barcode").value =
+            barcode;
+
+          stopScanner();
+
+          setStatus(
+            "Barcode erkannt: " + barcode + " ✅",
+            "success"
+          );
+
+          return;
+        }
+
+      } catch (err) {
+
+        if (scanning && session === scanSession) {
+          setStatus(
+            "Scanfehler: " + err.message,
+            "error"
+          );
+        }
+
+      }
+
+      if (scanning && session === scanSession) {
+        setTimeout(scan, 250);
+      }
+
+    }
+
+    scan();
+
+  } catch (err) {
+
+    if (session !== scanSession) return;
+
+    stopScanner();
+
+    setStatus(
+      "Kamerafehler: " +
+      err.name + " - " + err.message,
+      "error"
+    );
+
+  }
+
+}
+
+
+// Datensatz prüfen
+
+function prepareRecord() {
+
+  const barcode =
+    document.getElementById("barcode").value.trim();
+
+  const medium =
+    document.getElementById("medium").value;
+
+  const category =
+    document.getElementById("category").value;
+
+  const quantity =
+    Number(document.getElementById("quantity").value);
+
+  if (!/^[0-9]{8,14}$/.test(barcode)) {
+
+    setStatus(
+      "Bitte einen gültigen Barcode eingeben.",
+      "error"
+    );
+
+    return;
+  }
+
+  if (!Number.isInteger(quantity) || quantity < 1) {
+
+    setStatus(
+      "Bitte eine gültige Menge eingeben.",
+      "error"
+    );
+
+    return;
+  }
+
+  const record = {
+    barcode: barcode,
+    medium: medium,
+    category: category,
+    quantity: quantity
+  };
+
+  console.log("Datensatz:", record);
+
+  setStatus(
+    "✅ Datensatz bereit: " +
+    barcode + " | " +
+    medium + " | " +
+    category + " | Menge " +
+    quantity,
+    "success"
+  );
+
+}
+
+
+// Kamera beim Verlassen der Seite ausschalten
+
+window.addEventListener("pagehide", stopScanner);
+
+</script>
+
+</body>
+</html>

@@ -96,6 +96,10 @@ button:disabled {
 <button type="button" onclick="startScanner()">
   📷 Barcode scannen
 </button>
+<button type="button" onclick="cancelScanner()"
+        style="background:#d9534f;color:white;">
+  ❌ Scan abbrechen
+</button>
 
 <video id="camera" autoplay playsinline muted></video>
 
@@ -159,6 +163,13 @@ async function startScanner() {
   const video = document.getElementById("camera");
 
   stopScanner();
+  function cancelScanner() {
+  stopScanner();
+
+  const status = document.getElementById("status");
+  status.textContent = "Scan abgebrochen.";
+  status.className = "";
+}
 
   if (!("BarcodeDetector" in window)) {
     status.textContent =
